@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rides-api
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # Never remove an old pod until a new one is Ready: start 1 extra,
+      # wait for it, then stop 1 old. Capacity never drops below 3.
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: rides-api
+  template:
+    metadata:
+      labels:
+        app: rides-api
+    spec:
+      # Must be longer than preStop (10s) + app drain time (up to 25s).
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      # Prefer one pod per node so a single node failure cannot take all 3.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: rides-api
+      containers:
+        - name: api
+          # The tag is replaced with the git SHA by CI (sed in deploy.yml).
+          # "set-by-ci" does not exist, so a manual apply fails instead of
+          # silently running some other version.
+          image: ghcr.io/kief/rides-api:set-by-ci
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: rides-api-secrets
+                  key: DATABASE_URL
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: rides-api-secrets
+                  key: JWT_SECRET
+          # Gives the process up to 60s to come up before liveness starts.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 12
+          # No traffic until the database is connected and the cache is warm
+          # (about 20s after start). Also removes the pod if /ready fails later.
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # Restart only if the process itself is stuck. Deliberately not
+          # /ready: a database blip must not restart every pod.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            # Keep serving for 10s after the pod is marked Terminating, so the
+            # Service and ingress stop sending traffic before SIGTERM arrives.
+            preStop:
+              exec:
+                command: ["sleep", "10"]
+          # Starting values; tune from real usage.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

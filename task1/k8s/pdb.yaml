@@ -1,0 +1,10 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: rides-api
+spec:
+  # Node drains and upgrades may take down at most 1 of the 3 pods at a time.
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: rides-api

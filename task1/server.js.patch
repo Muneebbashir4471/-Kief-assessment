@@ -1,0 +1,15 @@
+--- a/server.js
++++ b/server.js
+@@ end of file @@
+-app.listen(3000, () => console.log("listening"));
++const server = app.listen(3000, () => console.log("listening"));
++
++// Kubernetes sends SIGTERM when it stops a pod. Stop accepting new
++// connections, let in-flight requests finish, then exit.
++process.on("SIGTERM", () => {
++  console.log("SIGTERM received, shutting down");
++  server.close(() => process.exit(0));
++  // Backstop: exit anyway if requests have not drained in 25s.
++  // preStop (10s) + 25s stays inside terminationGracePeriodSeconds (45s).
++  setTimeout(() => process.exit(1), 25000).unref();
++});
